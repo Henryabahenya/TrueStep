@@ -3,7 +3,7 @@ services:
     name: truestep-api
     runtime: node
     plan: free
-    buildCommand: npm ci && npm run build --prefix server
+    buildCommand: npm ci --include=dev && npm run build --prefix server
     startCommand: npm run start --prefix server
     healthCheckPath: /api/health
     envVars:
@@ -35,7 +35,7 @@ services:
   - type: web
     name: truestep-client
     runtime: static
-    buildCommand: npm ci && npm run build --prefix client
+    buildCommand: npm ci --include=dev && npm run build --prefix client
     staticPublishPath: client/dist
     envVars:
       - key: VITE_API_URL

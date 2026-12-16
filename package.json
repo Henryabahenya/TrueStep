@@ -7,7 +7,7 @@
   ],
   "scripts": {
     "dev": "concurrently -n server,client -c blue,green \"npm run dev -w server\" \"npm run dev -w client\"",
-    "build": "npm install && npm run build --prefix client && npm run build --prefix server",
+    "build": "npm run build --prefix client && npm run build --prefix server",
     "promote-admin": "tsx server/src/scripts/promoteAdmin.ts",
     "start": "node server/dist/server.js"
   },
