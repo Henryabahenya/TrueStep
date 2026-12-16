@@ -13,6 +13,7 @@ import organizationRouter from "./routes/organization.routes.js";
 import assistantRouter from "./routes/assistant.routes.js";
 
 const app = express();
+app.get("/favicon.ico", (_req, res) => res.status(204).end());
 const allowedClientOrigin = env.CLIENT_URL
   ? new URL(env.CLIENT_URL).origin
   : undefined;
