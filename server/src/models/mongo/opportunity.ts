@@ -5,6 +5,7 @@ export const OPPORTUNITY_CATEGORIES = [
   "Scholarships",
   "Internships",
   "Fellowships",
+  "Grants",
   "Grants and funding",
   "Free courses",
   "Paid courses and training",
@@ -29,6 +30,9 @@ export interface OpportunityDocument {
   organizationName: string;
   organizationPgId: string | null;
   sourceType: "ai_discovered" | "organization" | "admin";
+  source?: "ai_discovery" | "discovery_feed" | "organization" | "admin";
+  sourceCitations?: { title: string; uri: string }[];
+  zeroFeeConfirmed?: boolean;
   status: OpportunityStatus;
   verificationBadge: boolean;
   isVerified?: boolean;

@@ -9,9 +9,11 @@ import {
   BadgeCheck,
   Building2,
   FileCheck2,
-  Plus,
+  ExternalLink,
+  Pencil,
   RefreshCw,
   ShieldAlert,
+  Sparkles,
   Users,
 } from "lucide-react";
 import DashboardShell from "../../components/layout/DashboardShell";
@@ -27,9 +29,39 @@ type ReviewAction = {
   action: OrganizationAction | OpportunityAction;
   title: string;
 };
-const arrayOrEmpty = (value: unknown): any[] =>
-  Array.isArray(value) ? value : [];
-const statusOf = (item: any) =>
+type AdminAccount = {
+  id?: string;
+  _id?: string;
+  title?: string;
+  organization_id?: string | null;
+  role?: string;
+  status?: string;
+  verification_status?: string;
+  organization_name?: string;
+  name?: string;
+  email?: string;
+  website?: string;
+  domain?: string;
+  registration_number?: string;
+  contact_name?: string;
+  contact_phone?: string;
+  created_at?: string | Date;
+  review_note?: string;
+};
+type AuditEntry = {
+  id?: string;
+  created_at?: string | Date;
+  admin_email?: string;
+  admin_id?: string;
+  action_type?: string;
+  target_name?: string;
+  target_id?: string;
+  target_type?: string;
+  reason?: string;
+};
+const arrayOrEmpty = <T,>(value: unknown): T[] =>
+  Array.isArray(value) ? (value as T[]) : [];
+const statusOf = (item: AdminAccount) =>
   String(item?.verification_status ?? item?.status ?? "pending").toLowerCase();
 const aiActions = [
   "Scan pending listings for fee fraud",
@@ -56,6 +88,58 @@ type OpportunityDraft = {
   applicationUrl: string;
   zeroFeeConfirmed: boolean;
 };
+type DiscoveryEditDraft = {
+  title: string;
+  organizationName: string;
+  category: string;
+  location: string;
+  workMode: string;
+  compensation: string;
+  deadline: string;
+  applicationUrl: string;
+  description: string;
+  skills: string;
+  zeroFeeConfirmed: boolean;
+};
+type OpportunityRecord = {
+  [key: string]: unknown;
+  _id?: string;
+  title?: string;
+  organizationName?: string;
+  category?: string;
+  location?: string | { country?: string; region?: string };
+  workMode?: string;
+  deadline?: string | Date;
+  originalUrl?: string;
+  description?: string;
+  sourceType?: string;
+  zeroFeeConfirmed?: boolean;
+  sourceCitations?: { title?: string; uri: string }[];
+  financials?: {
+    amountDisplay?: string;
+    hasApplicationFee?: boolean;
+    isPaid?: boolean;
+  };
+  eligibility?: { requiredSkills?: string[] };
+  status?: string;
+  fraudRiskScore?: number;
+  fraudReasons?: string[];
+  organizationVerified?: boolean;
+  id?: string;
+};
+const emptyDiscoveryEdit: DiscoveryEditDraft = {
+  title: "",
+  organizationName: "",
+  category: "Jobs",
+  location: "",
+  workMode: "",
+  compensation: "",
+  deadline: "",
+  applicationUrl: "",
+  description: "",
+  skills: "",
+  zeroFeeConfirmed: false,
+};
 const emptyOpportunityDraft: OpportunityDraft = {
   title: "",
   organizationId: "",
@@ -73,9 +157,9 @@ const emptyOpportunityDraft: OpportunityDraft = {
 export default function AdminDashboard() {
   const { user, loading: authLoading } = useAuth();
   const [tab, setTab] = useState<Tab>("organizations");
-  const [accounts, setAccounts] = useState<any[]>([]);
-  const [opportunities, setOpportunities] = useState<any[]>([]);
-  const [logs, setLogs] = useState<any[]>([]);
+  const [accounts, setAccounts] = useState<AdminAccount[]>([]);
+  const [opportunities, setOpportunities] = useState<OpportunityRecord[]>([]);
+  const [logs, setLogs] = useState<AuditEntry[]>([]);
   const [metrics, setMetrics] = useState({
     publishedOpportunities: 0,
     pendingOrganizations: 0,
@@ -99,11 +183,23 @@ export default function AdminDashboard() {
     emptyOpportunityDraft,
   );
   const [successToast, setSuccessToast] = useState("");
+  const [discoveryOpen, setDiscoveryOpen] = useState(false);
+  const [discoveryLoading, setDiscoveryLoading] = useState(false);
+  const [discoveryCategory, setDiscoveryCategory] = useState("All");
+  const [discoveryKeywords, setDiscoveryKeywords] = useState("");
+  const [discoveryLocation, setDiscoveryLocation] = useState(
+    "Kenya / East Africa",
+  );
+  const [editingOpportunity, setEditingOpportunity] =
+    useState<OpportunityRecord | null>(null);
+  const [discoveryEdit, setDiscoveryEdit] =
+    useState<DiscoveryEditDraft>(emptyDiscoveryEdit);
 
   const load = useCallback(
     async (refresh = false) => {
       if (!user || user.role !== "admin") return;
-      refresh ? setRefreshing(true) : setLoading(true);
+      if (refresh) setRefreshing(true);
+      else setLoading(true);
       try {
         const [
           accountResponse,
@@ -130,11 +226,9 @@ export default function AdminDashboard() {
           activeSeekers: Number(metricResponse.data?.activeSeekers) || 0,
         });
         setError("");
-      } catch (e: any) {
-        if (e?.response?.status !== 401)
-          setError(
-            e?.response?.data?.error ?? "Unable to load governance data.",
-          );
+      } catch (e: unknown) {
+        if (getApiErrorStatus(e) !== 401)
+          setError(getApiErrorMessage(e, "Unable to load governance data."));
       } finally {
         setLoading(false);
         setRefreshing(false);
@@ -220,11 +314,8 @@ export default function AdminDashboard() {
       statusOf(item),
     ),
   );
-  const flagged = opportunities.filter(
-    (item) => item.status === "flagged" || Number(item.fraudRiskScore) >= 70,
-  );
   const opportunityQueueCount = opportunities.filter((item) =>
-    ["pending", "under_review", "flagged"].includes(item.status),
+    ["pending", "under_review", "flagged"].includes(item.status ?? ""),
   ).length;
 
   async function submitReview(
@@ -262,8 +353,8 @@ export default function AdminDashboard() {
       setReason("");
       setError("");
       await load(true);
-    } catch (e: any) {
-      setError(e?.response?.data?.error ?? "The governance action failed.");
+    } catch (e: unknown) {
+      setError(getApiErrorMessage(e, "The governance action failed."));
     } finally {
       setSubmitting(false);
     }
@@ -310,19 +401,120 @@ export default function AdminDashboard() {
       setSuccessToast(`“${created.title}” is verified and published.`);
       window.setTimeout(() => setSuccessToast(""), 5000);
       await load(true);
-    } catch (e: any) {
-      setError(
-        e?.response?.data?.error ??
-          e?.message ??
-          "Could not publish opportunity.",
-      );
+    } catch (e: unknown) {
+      setError(getApiErrorMessage(e, "Could not publish opportunity."));
     } finally {
       setPosting(false);
     }
   }
 
+  async function searchOpportunities(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setDiscoveryLoading(true);
+    setError("");
+    try {
+      const { data } = await api.post("/admin/opportunities/discover", {
+        ...(discoveryCategory !== "All" ? { category: discoveryCategory } : {}),
+        ...(discoveryKeywords.trim()
+          ? { keywords: discoveryKeywords.trim() }
+          : {}),
+        ...(discoveryLocation.trim()
+          ? { location: discoveryLocation.trim() }
+          : {}),
+      });
+      const discovered = arrayOrEmpty(data?.opportunities);
+      const found = Number(data?.found ?? discovered.length);
+      setSuccessToast(
+        `${found} new opportunity listing${found === 1 ? "" : "s"} added to the review queue${Number(data?.duplicatesSkipped) ? `; ${Number(data.duplicatesSkipped)} duplicate${Number(data.duplicatesSkipped) === 1 ? "" : "s"} skipped` : ""}.`,
+      );
+      setDiscoveryOpen(false);
+      setTab("opportunities");
+      await load(true);
+      window.setTimeout(() => setSuccessToast(""), 6000);
+    } catch (e: unknown) {
+      setError(
+        getApiErrorMessage(e, "Live web discovery failed. Please try again."),
+      );
+    } finally {
+      setDiscoveryLoading(false);
+    }
+  }
+
+  function openDiscoveryEdit(item: OpportunityRecord) {
+    const deadline = item.deadline ? new Date(item.deadline) : null;
+    const location =
+      item.location && typeof item.location === "object"
+        ? item.location.country
+        : item.location;
+    setDiscoveryEdit({
+      title: String(item.title ?? ""),
+      organizationName: String(item.organizationName ?? ""),
+      category: String(item.category ?? "Jobs"),
+      location: String(location ?? ""),
+      workMode: String(item.workMode ?? ""),
+      compensation: String(item.financials?.amountDisplay ?? ""),
+      deadline:
+        deadline && !Number.isNaN(deadline.getTime())
+          ? deadline.toISOString().slice(0, 10)
+          : "",
+      applicationUrl: String(item.originalUrl ?? ""),
+      description: String(item.description ?? ""),
+      skills: Array.isArray(item.eligibility?.requiredSkills)
+        ? item.eligibility.requiredSkills.join(", ")
+        : "",
+      zeroFeeConfirmed: item.zeroFeeConfirmed === true,
+    });
+    setEditingOpportunity(item);
+    setError("");
+  }
+
+  async function saveDiscoveryEdit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editingOpportunity) return;
+    setSubmitting(true);
+    setError("");
+    try {
+      const { data } = await api.patch(
+        `/admin/opportunities/${encodeURIComponent(String(editingOpportunity._id))}`,
+        {
+          title: discoveryEdit.title.trim(),
+          organizationName: discoveryEdit.organizationName.trim(),
+          category: discoveryEdit.category,
+          location: discoveryEdit.location.trim(),
+          workMode: discoveryEdit.workMode.trim(),
+          compensation: discoveryEdit.compensation.trim(),
+          deadline: discoveryEdit.deadline || null,
+          applicationUrl: discoveryEdit.applicationUrl.trim(),
+          description: discoveryEdit.description.trim(),
+          skills: discoveryEdit.skills
+            .split(",")
+            .map((skill) => skill.trim())
+            .filter(Boolean),
+          zeroFeeConfirmed: discoveryEdit.zeroFeeConfirmed,
+        },
+      );
+      setOpportunities((current) =>
+        current.map((item) =>
+          String(item._id) === String(editingOpportunity._id)
+            ? data.opportunity
+            : item,
+        ),
+      );
+      setEditingOpportunity(null);
+      setSuccessToast(
+        "AI-discovered draft updated. It remains pending until approved.",
+      );
+      await load(true);
+      window.setTimeout(() => setSuccessToast(""), 5000);
+    } catch (e: unknown) {
+      setError(getApiErrorMessage(e, "Could not save opportunity edits."));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   function openAction(
-    item: any,
+    item: AdminAccount | OpportunityRecord,
     kind: ReviewAction["kind"],
     selected: ReviewAction["action"],
   ) {
@@ -338,8 +530,13 @@ export default function AdminDashboard() {
       action: selected,
       title:
         kind === "organization"
-          ? (item.organization_name ?? item.name ?? item.email)
-          : item.title,
+          ? String(
+              item.organization_name ??
+                item.name ??
+                item.email ??
+                "Organization",
+            )
+          : String(item.title ?? "Opportunity"),
     });
   }
   function openPostOpportunity() {
@@ -440,6 +637,17 @@ export default function AdminDashboard() {
         <div className="flex gap-2">
           <button
             type="button"
+            onClick={() => setDiscoveryOpen((open) => !open)}
+            disabled={discoveryLoading}
+            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-black text-white hover:bg-blue-700 disabled:opacity-60"
+          >
+            <Sparkles className="h-4 w-4" />
+            {discoveryLoading
+              ? "Searching live web..."
+              : "Find Opportunities with AI"}
+          </button>
+          <button
+            type="button"
             onClick={openPostOpportunity}
             className="bg-blue-600 hover:bg-blue-700 text-white font-medium px-4 py-2 rounded-lg"
           >
@@ -465,6 +673,81 @@ export default function AdminDashboard() {
         >
           {successToast}
         </div>
+      )}
+      {discoveryOpen && (
+        <form
+          onSubmit={searchOpportunities}
+          className="mb-4 rounded-xl border border-slate-200 bg-white p-5"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-black text-slate-900">
+                Search the live web
+              </h2>
+              <p className="mt-1 text-xs text-slate-500">
+                Gemini will find official application pages. All results remain
+                pending for admin review.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDiscoveryOpen(false)}
+              className="text-sm font-bold text-slate-400 hover:text-slate-700"
+              aria-label="Close discovery search"
+            >
+              ✕
+            </button>
+          </div>
+          <div className="mt-4 grid gap-3 sm:grid-cols-3">
+            <label className="text-xs font-bold text-slate-700">
+              Category
+              <select
+                value={discoveryCategory}
+                onChange={(event) => setDiscoveryCategory(event.target.value)}
+                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-normal"
+              >
+                {[
+                  "All",
+                  "Jobs",
+                  "Internships",
+                  "Scholarships",
+                  "Fellowships",
+                  "Grants",
+                ].map((category) => (
+                  <option key={category}>{category}</option>
+                ))}
+              </select>
+            </label>
+            <label className="text-xs font-bold text-slate-700">
+              Keywords
+              <input
+                value={discoveryKeywords}
+                onChange={(event) => setDiscoveryKeywords(event.target.value)}
+                maxLength={300}
+                placeholder="software engineering Nairobi"
+                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm font-normal"
+              />
+            </label>
+            <label className="text-xs font-bold text-slate-700">
+              Location
+              <input
+                value={discoveryLocation}
+                onChange={(event) => setDiscoveryLocation(event.target.value)}
+                maxLength={180}
+                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm font-normal"
+              />
+            </label>
+          </div>
+          <div className="mt-4 flex justify-end">
+            <button
+              type="submit"
+              disabled={discoveryLoading}
+              className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-black text-white hover:bg-blue-700 disabled:opacity-60"
+            >
+              {discoveryLoading ? "Searching live web..." : "Search Web"}
+            </button>
+          </div>
+        </form>
       )}
       {error && (
         <div
@@ -518,13 +801,22 @@ export default function AdminDashboard() {
                     : "Governance audit log"}
             </h2>
             {tab === "opportunities" && (
-              <button
-                type="button"
-                onClick={openPostOpportunity}
-                className="bg-blue-600 hover:bg-blue-700 text-white font-medium px-4 py-2 rounded-lg"
-              >
-                + Post Opportunity
-              </button>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDiscoveryOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-black text-white hover:bg-blue-700"
+                >
+                  <Sparkles className="h-3.5 w-3.5" /> Find with AI
+                </button>
+                <button
+                  type="button"
+                  onClick={openPostOpportunity}
+                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                >
+                  + Post Opportunity
+                </button>
+              </div>
             )}
           </div>
           {loading ? (
@@ -683,6 +975,11 @@ export default function AdminDashboard() {
                         <h3 className="text-sm font-black">
                           {item.title || "Untitled listing"}
                         </h3>
+                        {item.sourceType === "ai_discovered" && (
+                          <span className="rounded-full bg-blue-50 px-2.5 py-1 text-[10px] font-black text-blue-700">
+                            AI discovered · pending review
+                          </span>
+                        )}
                         <RiskPill score={item.fraudRiskScore} />
                         <StatusPill value={item.status} />
                       </div>
@@ -710,16 +1007,26 @@ export default function AdminDashboard() {
                                 : "text-amber-700"
                           }
                         >
-                          {item.financials?.hasApplicationFee === false
-                            ? "No application fee recorded"
-                            : item.financials?.hasApplicationFee
-                              ? "Application fee indicated"
-                              : "Not confirmed"}
+                          {item.sourceType === "ai_discovered" &&
+                          item.zeroFeeConfirmed !== true
+                            ? "Admin confirmation required"
+                            : item.financials?.hasApplicationFee === false
+                              ? "No application fee recorded"
+                              : item.financials?.hasApplicationFee
+                                ? "Application fee indicated"
+                                : "Not confirmed"}
                         </strong>{" "}
                         ·{" "}
                         {item.financials?.isPaid
                           ? "Paid opportunity"
                           : "No payment recorded"}
+                      </p>
+                      <p className="mt-1 text-xs text-slate-600">
+                        {item.category || "Category unknown"} ·{" "}
+                        {(typeof item.location === "object"
+                          ? item.location?.country || item.location?.region
+                          : item.location) || "Location not specified"}{" "}
+                        · Deadline: {formatDate(item.deadline)}
                       </p>
                       {Array.isArray(item.fraudReasons) &&
                         item.fraudReasons.length > 0 && (
@@ -734,9 +1041,32 @@ export default function AdminDashboard() {
                           rel="noopener noreferrer"
                           className="mt-2 block max-w-lg truncate text-xs text-blue-600 underline"
                         >
-                          Inspect source / application ↗ {item.originalUrl}
+                          {item.sourceType === "ai_discovered"
+                            ? "Official Link ↗"
+                            : "Inspect source / application ↗"}{" "}
+                          {item.originalUrl}
                         </a>
                       )}
+                      {item.sourceType === "ai_discovered" &&
+                        Array.isArray(item.sourceCitations) &&
+                        item.sourceCitations.length > 0 && (
+                          <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs">
+                            {item.sourceCitations.map(
+                              (citation: { title?: string; uri: string }) => (
+                                <a
+                                  key={citation.uri}
+                                  href={safeHttpUrl(String(citation.uri ?? ""))}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex max-w-full items-center gap-1 truncate text-blue-600 underline"
+                                >
+                                  {citation.title || "Search citation"}{" "}
+                                  <ExternalLink className="h-3 w-3 shrink-0" />
+                                </a>
+                              ),
+                            )}
+                          </div>
+                        )}
                       {!item.originalUrl && (
                         <p className="mt-2 text-xs text-slate-400">
                           No source URL supplied.
@@ -744,6 +1074,15 @@ export default function AdminDashboard() {
                       )}
                     </div>
                     <div className="flex h-fit flex-wrap gap-2">
+                      {item.sourceType === "ai_discovered" && (
+                        <button
+                          type="button"
+                          onClick={() => openDiscoveryEdit(item)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                        >
+                          <Pencil className="h-3 w-3" /> Edit
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() =>
@@ -751,7 +1090,9 @@ export default function AdminDashboard() {
                         }
                         className="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700"
                       >
-                        Verify &amp; Publish
+                        {item.sourceType === "ai_discovered"
+                          ? "Approve & Publish"
+                          : "Verify & Publish"}
                       </button>
                       {item.status !== "flagged" && (
                         <button
@@ -771,7 +1112,9 @@ export default function AdminDashboard() {
                         }
                         className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700"
                       >
-                        Reject / Unpublish
+                        {item.sourceType === "ai_discovered"
+                          ? "Reject / Delete"
+                          : "Reject / Unpublish"}
                       </button>
                     </div>
                   </div>
@@ -970,7 +1313,7 @@ export default function AdminDashboard() {
                       {verifiedOrganizations.map((organization) => (
                         <option
                           key={organization.organization_id}
-                          value={organization.organization_id}
+                          value={organization.organization_id ?? ""}
                         >
                           {organization.organization_name || organization.name}{" "}
                           · {organization.email}
@@ -1186,6 +1529,190 @@ export default function AdminDashboard() {
           </section>
         </div>
       )}
+      {editingOpportunity && (
+        <div className="fixed inset-0 z-[75] grid place-items-center overflow-y-auto bg-slate-900/35 p-4">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="edit-ai-opportunity-title"
+            className="my-6 w-full max-w-2xl rounded-2xl border border-slate-200 bg-white shadow-xl"
+          >
+            <header className="border-b border-slate-200 px-6 py-5">
+              <p className="text-xs font-black uppercase tracking-[0.14em] text-blue-600">
+                AI discovery review
+              </p>
+              <h2
+                id="edit-ai-opportunity-title"
+                className="mt-1 text-xl font-black"
+              >
+                Edit pending opportunity
+              </h2>
+              <p className="mt-1 text-xs text-slate-500">
+                Saving changes does not publish this listing. Admin approval is
+                still required.
+              </p>
+            </header>
+            <form onSubmit={saveDiscoveryEdit} className="space-y-4 p-6">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <EditText
+                  label="Title"
+                  value={discoveryEdit.title}
+                  onChange={(title) =>
+                    setDiscoveryEdit((current) => ({ ...current, title }))
+                  }
+                  required
+                />
+                <EditText
+                  label="Organization"
+                  value={discoveryEdit.organizationName}
+                  onChange={(organizationName) =>
+                    setDiscoveryEdit((current) => ({
+                      ...current,
+                      organizationName,
+                    }))
+                  }
+                  required
+                />
+                <label className="block text-xs font-bold text-slate-700">
+                  Category
+                  <select
+                    value={discoveryEdit.category}
+                    onChange={(event) =>
+                      setDiscoveryEdit((current) => ({
+                        ...current,
+                        category: event.target.value,
+                      }))
+                    }
+                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-normal"
+                  >
+                    {[
+                      "Jobs",
+                      "Internships",
+                      "Scholarships",
+                      "Fellowships",
+                      "Grants",
+                      "Grants and funding",
+                      "Free courses",
+                      "Paid courses and training",
+                      "Apprenticeships",
+                      "Volunteering",
+                      "Competitions and challenges",
+                      "Entrepreneurship programs",
+                    ].map((category) => (
+                      <option key={category}>{category}</option>
+                    ))}
+                  </select>
+                </label>
+                <EditText
+                  label="Location"
+                  value={discoveryEdit.location}
+                  onChange={(location) =>
+                    setDiscoveryEdit((current) => ({ ...current, location }))
+                  }
+                />
+                <EditText
+                  label="Work mode"
+                  value={discoveryEdit.workMode}
+                  onChange={(workMode) =>
+                    setDiscoveryEdit((current) => ({ ...current, workMode }))
+                  }
+                />
+                <EditText
+                  label="Compensation"
+                  value={discoveryEdit.compensation}
+                  onChange={(compensation) =>
+                    setDiscoveryEdit((current) => ({
+                      ...current,
+                      compensation,
+                    }))
+                  }
+                />
+                <EditText
+                  label="Deadline"
+                  type="date"
+                  value={discoveryEdit.deadline}
+                  onChange={(deadline) =>
+                    setDiscoveryEdit((current) => ({ ...current, deadline }))
+                  }
+                />
+                <EditText
+                  label="Official application URL"
+                  type="url"
+                  value={discoveryEdit.applicationUrl}
+                  onChange={(applicationUrl) =>
+                    setDiscoveryEdit((current) => ({
+                      ...current,
+                      applicationUrl,
+                    }))
+                  }
+                  required
+                />
+              </div>
+              <label className="block text-xs font-bold text-slate-700">
+                Description
+                <textarea
+                  required
+                  minLength={20}
+                  maxLength={12000}
+                  rows={4}
+                  value={discoveryEdit.description}
+                  onChange={(event) =>
+                    setDiscoveryEdit((current) => ({
+                      ...current,
+                      description: event.target.value,
+                    }))
+                  }
+                  className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal"
+                />
+              </label>
+              <EditText
+                label="Skills (comma-separated)"
+                value={discoveryEdit.skills}
+                onChange={(skills) =>
+                  setDiscoveryEdit((current) => ({ ...current, skills }))
+                }
+              />
+              <label className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs leading-5 text-emerald-900">
+                <input
+                  type="checkbox"
+                  checked={discoveryEdit.zeroFeeConfirmed}
+                  onChange={(event) =>
+                    setDiscoveryEdit((current) => ({
+                      ...current,
+                      zeroFeeConfirmed: event.target.checked,
+                    }))
+                  }
+                  className="mt-1 accent-blue-600"
+                />
+                <span>
+                  <strong>Confirm zero application fees</strong>
+                  <br />
+                  Check only after verifying that applicants are not charged
+                  application, registration, processing, or placement fees.
+                  Required before publication.
+                </span>
+              </label>
+              <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => setEditingOpportunity(null)}
+                  className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-bold text-slate-600"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="rounded-lg bg-blue-600 px-5 py-2 text-sm font-black text-white hover:bg-blue-700 disabled:opacity-50"
+                >
+                  {submitting ? "Saving…" : "Save pending draft"}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
       {action && (
         <div
           className="fixed inset-0 z-[60] grid place-items-center bg-slate-900/30 p-4"
@@ -1270,6 +1797,62 @@ export default function AdminDashboard() {
         </div>
       )}
     </DashboardShell>
+  );
+}
+
+function getApiErrorMessage(error: unknown, fallback: string) {
+  if (!error || typeof error !== "object") return fallback;
+  if (!("response" in error)) return fallback;
+  const response = error.response;
+  if (!response || typeof response !== "object" || !("data" in response))
+    return getErrorMessage(error, fallback);
+  const data = response.data;
+  if (!data || typeof data !== "object" || !("error" in data)) return fallback;
+  return typeof data.error === "string" ? data.error : fallback;
+}
+
+function getApiErrorStatus(error: unknown) {
+  if (!error || typeof error !== "object" || !("response" in error))
+    return undefined;
+  const response = error.response;
+  return response && typeof response === "object" && "status" in response
+    ? response.status
+    : undefined;
+}
+
+function getErrorMessage(error: unknown, fallback: string) {
+  return error &&
+    typeof error === "object" &&
+    "message" in error &&
+    typeof error.message === "string"
+    ? error.message
+    : fallback;
+}
+
+function EditText({
+  label,
+  value,
+  onChange,
+  type = "text",
+  required = false,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  type?: string;
+  required?: boolean;
+}) {
+  return (
+    <label className="block text-xs font-bold text-slate-700">
+      {label}
+      <input
+        type={type}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        required={required}
+        className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm font-normal"
+      />
+    </label>
   );
 }
 

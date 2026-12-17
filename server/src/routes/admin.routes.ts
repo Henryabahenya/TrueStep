@@ -4,11 +4,21 @@ import { pgPool } from "../config/pg.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
 import { ObjectId } from "mongodb";
 import { getMongoDatabase } from "../config/mongo.js";
-import { opportunityModel } from "../models/mongo/opportunity.js";
+import {
+  opportunityModel,
+  OPPORTUNITY_CATEGORIES,
+} from "../models/mongo/opportunity.js";
 import type { Filter } from "mongodb";
 import type { OpportunityDocument } from "../models/mongo/opportunity.js";
 import axios from "axios";
 import { env } from "../config/env.js";
+import { searchGroundedOpportunities } from "../services/geminiClient.js";
+import {
+  createAiOpportunityEditSet,
+  groundedSearchFailureResponse,
+  opportunityReviewTransition,
+  runAiOpportunityDiscovery,
+} from "../services/aiOpportunityDiscovery.js";
 
 const router = Router();
 router.use(requireAuth, requireRole("admin"));
@@ -289,6 +299,92 @@ router.get("/audit-logs", async (req, res) => {
   }
 });
 
+const opportunityDiscoverySchema = z.object({
+  category: z.string().trim().max(80).optional(),
+  keywords: z.string().trim().max(300).optional(),
+  location: z.string().trim().min(2).max(180).default("Kenya / East Africa"),
+  count: z.coerce.number().int().min(1).max(10).default(5),
+});
+
+router.post("/opportunities/discover", async (req, res) => {
+  const parsed = opportunityDiscoverySchema.safeParse(req.body ?? {});
+  if (!parsed.success)
+    return res.status(400).json({
+      error: "Invalid discovery request",
+      details: parsed.error.issues,
+    });
+  if (!env.GEMINI_API_KEY)
+    return res
+      .status(502)
+      .json({ error: "Grounded opportunity search is not configured" });
+
+  let upstreamFailure = false;
+  try {
+    const result = await runAiOpportunityDiscovery(parsed.data, {
+      search: async (options) => {
+        try {
+          return await searchGroundedOpportunities(options);
+        } catch (error) {
+          upstreamFailure = true;
+          throw error;
+        }
+      },
+      adminId: req.auth!.id,
+      repository: {
+        async listExisting() {
+          const db = await getMongoDatabase();
+          const collection = await opportunityModel(db);
+          const rows = await collection
+            .find({})
+            .project({ title: 1, organizationName: 1, originalUrl: 1 })
+            .toArray();
+          return rows as Pick<
+            OpportunityDocument,
+            "title" | "organizationName" | "originalUrl"
+          >[];
+        },
+        async insert(draft) {
+          const db = await getMongoDatabase();
+          const collection = await opportunityModel(db);
+          const inserted = await collection.insertOne(draft);
+          return inserted.insertedId;
+        },
+        async recordAudit(entry) {
+          await ensureAdminSchema();
+          await pgPool!.query(
+            `INSERT INTO admin_audit_logs (admin_id,action_type,target_type,target_id,reason)
+             VALUES ($1,'ai_opportunity_discovery','opportunity_discovery',$2,$3)`,
+            [
+              entry.adminId,
+              entry.targetId,
+              `Grounded search added ${entry.found} pending draft(s); ${entry.duplicatesSkipped} duplicate(s) skipped.`,
+            ],
+          );
+        },
+      },
+    });
+    return res.status(201).json(result);
+  } catch (error: any) {
+    console.error(
+      upstreamFailure
+        ? "Grounded opportunity search failed"
+        : "Could not save AI-discovered opportunities",
+      error?.response?.data ?? error?.message,
+    );
+    if (upstreamFailure) {
+      const failure = groundedSearchFailureResponse(error);
+      return res.status(failure.status).json(failure.body);
+    }
+    if (error?.code === 11000)
+      return res
+        .status(409)
+        .json({ error: "A discovered application URL is already queued" });
+    return res
+      .status(500)
+      .json({ error: "Failed to save discovered opportunities" });
+  }
+});
+
 router.get("/opportunities", async (req, res) => {
   try {
     const db = await getMongoDatabase();
@@ -445,12 +541,10 @@ router.post("/opportunities", async (req, res) => {
       if (!linked)
         return res.status(404).json({ error: "Organization not found" });
       if (linked.verification_status !== "verified")
-        return res
-          .status(400)
-          .json({
-            error:
-              "Only verified organizations can be linked to an admin-curated verified opportunity",
-          });
+        return res.status(400).json({
+          error:
+            "Only verified organizations can be linked to an admin-curated verified opportunity",
+        });
       organizationPgId = linked.id;
       organizationName = linked.name;
     }
@@ -550,12 +644,10 @@ router.post("/opportunities", async (req, res) => {
       return res
         .status(409)
         .json({ error: "An opportunity already uses this application URL" });
-    return res
-      .status(500)
-      .json({
-        error: "Failed to create verified opportunity",
-        detail: error.message,
-      });
+    return res.status(500).json({
+      error: "Failed to create verified opportunity",
+      detail: error.message,
+    });
   } finally {
     client.release();
   }
@@ -612,21 +704,22 @@ router.post("/opportunities/:id/review", async (req, res) => {
       return res.status(404).json({ error: "Opportunity not found" });
     const db = await getMongoDatabase();
     const opportunities = await opportunityModel(db);
-    const status =
-      parsed.data.action === "approve"
-        ? "published"
-        : parsed.data.action === "flag"
-          ? "flagged"
-          : "rejected";
+    const id = new ObjectId(req.params.id);
+    const current = await opportunities.findOne({ _id: id });
+    if (!current)
+      return res.status(404).json({ error: "Opportunity not found" });
+    const transition = opportunityReviewTransition(current, parsed.data.action);
+    if (!transition)
+      return res.status(400).json({
+        error:
+          "Edit the AI draft and confirm it has no application fee before publishing.",
+      });
     const result = await opportunities.findOneAndUpdate(
-      { _id: new ObjectId(req.params.id) },
+      { _id: id },
       {
         $set: {
-          status,
+          ...transition,
           updatedAt: new Date(),
-          ...(parsed.data.action === "approve"
-            ? { verificationBadge: true }
-            : {}),
         },
       },
       { returnDocument: "after" },
@@ -644,6 +737,78 @@ router.post("/opportunities/:id/review", async (req, res) => {
     res
       .status(500)
       .json({ error: "Failed to review opportunity", detail: error.message });
+  }
+});
+
+const editAiOpportunitySchema = z
+  .object({
+    title: z.string().trim().min(3).max(180).optional(),
+    organizationName: z.string().trim().min(2).max(180).optional(),
+    category: z.enum(OPPORTUNITY_CATEGORIES).optional(),
+    location: z.string().trim().max(180).optional(),
+    workMode: z.string().trim().max(80).optional(),
+    compensation: z.string().trim().max(180).optional(),
+    description: z.string().trim().min(20).max(12000).optional(),
+    skills: z.array(z.string().trim().min(1).max(100)).max(60).optional(),
+    deadline: z.union([z.null(), z.coerce.date()]).optional(),
+    applicationUrl: z
+      .string()
+      .trim()
+      .url()
+      .refine((value) => ["http:", "https:"].includes(new URL(value).protocol))
+      .optional(),
+    zeroFeeConfirmed: z.boolean().optional(),
+  })
+  .refine(
+    (value) => Object.keys(value).length > 0,
+    "At least one field is required",
+  );
+
+router.patch("/opportunities/:id", async (req, res) => {
+  const parsed = editAiOpportunitySchema.safeParse(req.body);
+  if (!parsed.success)
+    return res.status(400).json({
+      error: "Invalid opportunity edit",
+      details: parsed.error.issues,
+    });
+  if (!ObjectId.isValid(req.params.id))
+    return res.status(404).json({ error: "Opportunity not found" });
+  try {
+    const db = await getMongoDatabase();
+    const opportunities = await opportunityModel(db);
+    const id = new ObjectId(req.params.id);
+    const current = await opportunities.findOne({ _id: id });
+    if (!current)
+      return res.status(404).json({ error: "Opportunity not found" });
+    const set = createAiOpportunityEditSet(
+      id.toHexString(),
+      current,
+      parsed.data,
+    );
+    const updated = await opportunities.findOneAndUpdate(
+      { _id: id },
+      { $set: set },
+      { returnDocument: "after" },
+    );
+    await ensureAdminSchema();
+    await pgPool!.query(
+      `INSERT INTO admin_audit_logs (admin_id,action_type,target_type,target_id,reason)
+       VALUES ($1,'edit','opportunity',$2,$3)`,
+      [
+        req.auth!.id,
+        String(id),
+        "Admin edited an opportunity moderation draft.",
+      ],
+    );
+    return res.json({ opportunity: updated });
+  } catch (error: any) {
+    if (error?.code === 11000)
+      return res
+        .status(409)
+        .json({ error: "An opportunity already uses this application URL" });
+    return res
+      .status(500)
+      .json({ error: "Failed to edit opportunity", detail: error.message });
   }
 });
 

@@ -12,6 +12,7 @@
     "start": "node server/dist/server.js"
   },
   "devDependencies": {
-    "concurrently": "^9.2.1"
+    "concurrently": "^9.2.1",
+    "eslint": "^10.15.0"
   }
 }
