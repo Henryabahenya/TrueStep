@@ -41,6 +41,31 @@ export function groundedSearchFailureResponse(error: unknown) {
     response && typeof response === "object" && "status" in response
       ? response.status
       : undefined;
+  const responseData =
+    response && typeof response === "object" && "data" in response
+      ? response.data
+      : undefined;
+  const upstreamMessage =
+    responseData && typeof responseData === "object" && "error" in responseData
+      ? (() => {
+          const apiError = responseData.error;
+          return apiError &&
+            typeof apiError === "object" &&
+            "message" in apiError
+            ? String(apiError.message)
+            : String(apiError);
+        })()
+      : responseData &&
+          typeof responseData === "object" &&
+          "message" in responseData
+        ? String(responseData.message)
+        : error && typeof error === "object" && "message" in error
+          ? String(error.message)
+          : "Unknown Gemini error";
+  console.error("Gemini opportunity discovery upstream error", {
+    status: upstreamStatus ?? "unavailable",
+    message: upstreamMessage,
+  });
   return {
     status: 502,
     body: {

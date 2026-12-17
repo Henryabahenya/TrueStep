@@ -52,7 +52,7 @@ export async function searchGroundedOpportunities(
   },
 ): Promise<GroundedOpportunitySearch> {
   if (!env.GEMINI_API_KEY) throw new Error("GEMINI_API_KEY is not configured");
-  const model = env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
+  const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
   const query = [
     options.category && options.category !== "All"
       ? `Category: ${options.category}`
@@ -131,7 +131,7 @@ export async function extractOpportunities(
   feedText: string,
 ): Promise<ExtractedOpportunity[]> {
   if (!env.GEMINI_API_KEY) throw new Error("GEMINI_API_KEY is not configured");
-  const model = env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
+  const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
   const response = await axios.post(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
     {
