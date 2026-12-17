@@ -160,26 +160,42 @@ export function groundedSearchFailureResponse(error: unknown) {
       : undefined;
   const providerError =
     error instanceof OpportunityDiscoveryUpstreamError ? error : null;
+  const geminiUnavailableBody =
+    responseData && typeof responseData === "object" && "error" in responseData
+      ? (responseData as { error?: unknown }).error
+      : undefined;
+  const geminiUnavailable =
+    upstreamStatus === 503 ||
+    upstreamStatus === "UNAVAILABLE" ||
+    (geminiUnavailableBody &&
+      typeof geminiUnavailableBody === "object" &&
+      (("status" in geminiUnavailableBody &&
+        (geminiUnavailableBody as { status?: unknown }).status ===
+          "UNAVAILABLE") ||
+        ("code" in geminiUnavailableBody &&
+          ((geminiUnavailableBody as { code?: unknown }).code === 503 ||
+            (geminiUnavailableBody as { code?: unknown }).code ===
+              "UNAVAILABLE"))));
+  const provider = providerError?.provider ?? "Gemini";
+  const status =
+    providerError?.upstreamStatus ?? upstreamStatus ?? "unavailable";
   const upstreamMessage =
     responseData && typeof responseData === "object" && "error" in responseData
       ? (() => {
-          const apiError = responseData.error;
+          const apiError = (responseData as { error?: unknown }).error;
           return apiError &&
             typeof apiError === "object" &&
             "message" in apiError
-            ? String(apiError.message)
+            ? String((apiError as { message?: unknown }).message)
             : String(apiError);
         })()
       : responseData &&
           typeof responseData === "object" &&
           "message" in responseData
-        ? String(responseData.message)
+        ? String((responseData as { message?: unknown }).message)
         : error && typeof error === "object" && "message" in error
-          ? String(error.message)
+          ? String((error as { message?: unknown }).message)
           : "Unknown Gemini error";
-  const provider = providerError?.provider ?? "Gemini";
-  const status =
-    providerError?.upstreamStatus ?? upstreamStatus ?? "unavailable";
   const errorBody = providerError?.errorBody ?? responseData ?? upstreamMessage;
   console.error(`${provider} opportunity discovery upstream error`, {
     status,
@@ -189,7 +205,7 @@ export function groundedSearchFailureResponse(error: unknown) {
     status: 502,
     body: {
       error: "Live web opportunity search is temporarily unavailable",
-      ...(status === 503
+      ...(status === 503 || geminiUnavailable
         ? {
             detail:
               "Gemini search is temporarily unavailable. Please try again shortly.",

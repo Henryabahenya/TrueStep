@@ -326,6 +326,7 @@ router.get("/auth/google/callback", async (req, res) => {
       email: user.email,
       role,
     });
+    console.info("TrueStep OAuth login", { id: user.id, role });
     const callbackUrl = new URL(
       "/oauth/callback",
       env.CLIENT_URL ?? "http://localhost:5173",
@@ -630,7 +631,10 @@ router.post(
         });
       return res.json({
         message: "Email verified successfully.",
-        user: result.rows[0],
+        user: {
+          ...result.rows[0],
+          role: normalizeAuthRole(result.rows[0].role),
+        },
       });
     } catch (error: any) {
       return res
@@ -698,7 +702,15 @@ router.get("/auth/verify-email", async (req, res) => {
       return res
         .status(400)
         .json({ error: "Invalid or expired verification token" });
-    res.json({ message: "Email verified", user: result.rows[0] });
+    const role = normalizeAuthRole(result.rows[0].role);
+    console.info("TrueStep email verification", {
+      id: result.rows[0].id,
+      role,
+    });
+    res.json({
+      message: "Email verified",
+      user: { ...result.rows[0], role: role ?? "seeker" },
+    });
   } catch (error: any) {
     res
       .status(500)
@@ -738,6 +750,7 @@ router.post(
         role,
         email: user.email,
       });
+      console.info("TrueStep auth login", { id: user.id, role });
       res.json({
         token,
         user: {
@@ -772,6 +785,7 @@ router.get("/auth/me", async (req, res) => {
     if (!user) return res.status(401).json({ error: "Unauthorized" });
     const role = normalizeAuthRole(user.role);
     if (!role) return res.status(401).json({ error: "Unauthorized" });
+    console.info("TrueStep auth session", { id: user.id, role });
     res.json({
       id: user.id,
       email: user.email,

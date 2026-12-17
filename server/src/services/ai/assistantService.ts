@@ -228,7 +228,7 @@ export async function chatWithAssistant(input: {
     );
   }
 
-  const model = env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
+  const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
   const modeInstructions: Record<AssistantMode, string> = {
     discover:
       "Recommend only opportunities present in the context. Explain concise fit and next steps.",

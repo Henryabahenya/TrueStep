@@ -44,7 +44,7 @@ type AssistantRequest = {
 };
 
 export default function SeekerDashboard() {
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const [opportunities, setOpportunities] = useState<Opportunity[]>([]);
   const [saved, setSaved] = useState<Opportunity[]>([]);
   const [applications, setApplications] = useState<Application[]>([]);
@@ -334,6 +334,25 @@ export default function SeekerDashboard() {
   const stats = dashboard?.stats;
   const name =
     profile?.profile?.fullName || user?.email?.split("@")[0] || "Seeker";
+
+  if (authLoading) {
+    return (
+      <main className="grid min-h-screen place-items-center bg-slate-50">
+        <p className="text-sm font-bold text-slate-500">
+          Checking seeker session…
+        </p>
+      </main>
+    );
+  }
+  if (!user || user.role !== "seeker") {
+    return (
+      <main className="grid min-h-screen place-items-center bg-slate-50">
+        <p className="text-sm font-bold text-slate-500">
+          Redirecting to your dashboard…
+        </p>
+      </main>
+    );
+  }
 
   return (
     <DashboardShell

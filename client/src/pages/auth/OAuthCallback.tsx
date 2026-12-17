@@ -34,7 +34,7 @@ export default function OAuthCallback() {
             ? "/admin"
             : user.role === "organization"
               ? "/organization"
-              : safeRedirect(params.get("redirect"));
+              : "/dashboard";
         window.location.replace(destination);
       })
       .catch(() => {

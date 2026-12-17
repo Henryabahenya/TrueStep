@@ -100,6 +100,7 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
     return;
   }
   req.auth = user;
+  console.info("TrueStep protected auth", { id: user.id, role: user.role });
   next();
 }
 

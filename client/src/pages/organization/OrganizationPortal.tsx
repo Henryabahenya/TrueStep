@@ -278,7 +278,13 @@ export default function OrganizationPortal() {
       </main>
     );
   if (user.role !== "organization")
-    window.location.replace(user.role === "admin" ? "/admin" : "/dashboard");
+    return (
+      <main className="grid min-h-screen place-items-center bg-slate-50">
+        <p className="text-sm font-bold text-slate-500">
+          Redirecting to your dashboard…
+        </p>
+      </main>
+    );
 
   return (
     <DashboardShell

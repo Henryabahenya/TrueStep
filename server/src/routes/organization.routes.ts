@@ -335,12 +335,10 @@ router.patch(
       })
       .safeParse(req.body);
     if (!parsed.success)
-      return res
-        .status(400)
-        .json({
-          error: "Invalid listing status",
-          details: parsed.error.issues,
-        });
+      return res.status(400).json({
+        error: "Invalid listing status",
+        details: parsed.error.issues,
+      });
     try {
       const organization = (req as any).organization as { id: string };
       const db = await getMongoDatabase();
@@ -445,6 +443,10 @@ async function loadOrganization(
       [req.auth!.id],
     );
     req.organization = org.rows[0] ?? null;
+    console.info("TrueStep organization dashboard", {
+      id: req.auth!.id,
+      role: req.auth!.role,
+    });
     next();
   } catch (error) {
     next(error);
@@ -844,7 +846,7 @@ router.post("/assistant", async (req, res) => {
       })),
       applicants: applicantContext,
     };
-    const model = env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
+    const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
     const systemPrompt = `You are TrueStep's Talent Acquisition Assistant for organization ${organization.name}. Use ONLY the supplied JSON context. Never invent candidate names, credentials, match scores, application statuses, opportunity details, or employer facts. If data is missing, say it is unavailable. Rank candidates only from their supplied skills and match data. Provide clean Markdown and concise interview or listing advice. Context JSON:\n${JSON.stringify(context)}\n\nOrganization request:\n${parsed.data.message}`;
     const response = await axios.post(
       `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,

@@ -63,8 +63,8 @@ export async function structureOpportunitiesFromSearchResults(
     url,
     content,
   }));
-  const responseData: any = await transport(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+  const responseData: any = await callGeminiWithResilience(
+    transport,
     {
       contents: [
         {
@@ -89,6 +89,7 @@ export async function structureOpportunitiesFromSearchResults(
       },
       timeout: 90000,
     },
+    model,
   );
 
   const text = responseData?.candidates?.[0]?.content?.parts
@@ -169,8 +170,12 @@ export async function extractOpportunities(
 ): Promise<ExtractedOpportunity[]> {
   if (!env.GEMINI_API_KEY) throw new Error("GEMINI_API_KEY is not configured");
   const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
-  const response = await axios.post(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+  const transport: GeminiSearchTransport = async (url, body, config) => {
+    const response = await axios.post(url, body, config);
+    return response.data;
+  };
+  const responseData: any = await callGeminiWithResilience(
+    transport,
     {
       contents: [
         {
@@ -191,9 +196,10 @@ export async function extractOpportunities(
       },
       timeout: 90000,
     },
+    model,
   );
   const text =
-    response.data?.candidates?.[0]?.content?.parts
+    responseData?.candidates?.[0]?.content?.parts
       ?.map((part: any) => part.text ?? "")
       .join("") ?? "[]";
   const cleaned = text
@@ -202,4 +208,71 @@ export async function extractOpportunities(
     .trim();
   const parsed = JSON.parse(cleaned);
   return Array.isArray(parsed) ? parsed : [];
+}
+
+export function isGeminiUnavailable(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const candidate = error as {
+    response?: { status?: unknown; data?: unknown };
+    status?: unknown;
+    code?: unknown;
+  };
+  const status = candidate.response?.status ?? candidate.status;
+  if (status === 503) return true;
+  const data = candidate.response?.data;
+  if (data && typeof data === "object" && "error" in data) {
+    const apiError = (data as { error?: unknown }).error;
+    if (apiError && typeof apiError === "object") {
+      const code = (apiError as { code?: unknown }).code;
+      if (code === 503 || code === "UNAVAILABLE") return true;
+      const statusText = (apiError as { status?: unknown }).status;
+      if (statusText === "UNAVAILABLE") return true;
+    }
+  }
+  return candidate.code === "UNAVAILABLE";
+}
+
+async function delayGeminiRetry(milliseconds: number) {
+  await new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+export async function callGeminiWithResilience(
+  transport: GeminiSearchTransport,
+  body: unknown,
+  config: { headers: Record<string, string>; timeout: number },
+  primaryModel = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+): Promise<unknown> {
+  const fallbackModels =
+    primaryModel === "gemini-3.5-flash-lite"
+      ? ["gemini-3.1-flash-lite", "gemini-3.8-flash"]
+      : [];
+  const models = [primaryModel, ...fallbackModels];
+
+  for (const model of models) {
+    for (let attempt = 0; attempt <= 2; attempt++) {
+      try {
+        return await transport(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+          body,
+          config,
+        );
+      } catch (error) {
+        if (!isGeminiUnavailable(error)) {
+          throw error;
+        }
+        if (attempt < 2) {
+          await delayGeminiRetry(attempt === 0 ? 800 : 1800);
+          continue;
+        }
+        if (model === primaryModel && fallbackModels.length) {
+          break;
+        }
+        throw error;
+      }
+    }
+  }
+
+  throw new Error(
+    "Gemini remained unavailable after retries and fallback models",
+  );
 }

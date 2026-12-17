@@ -73,6 +73,10 @@ router.get("/dashboard", async (req, res) => {
   try {
     const c = await collections();
     const seekerId = req.auth!.id;
+    console.info("TrueStep seeker dashboard", {
+      id: seekerId,
+      role: req.auth!.role,
+    });
     const now = new Date();
     const profile = await c.profiles.findOne({ seekerPgId: seekerId });
     const pool = await c.opportunities
