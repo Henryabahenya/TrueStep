@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useAuth } from "../../context/AuthContext";
-import { api } from "../../services/api";
+import GoogleIcon from "../../components/auth/GoogleIcon";
+import { api, getGoogleAuthUrl } from "../../services/api";
 
 export default function Login() {
   const { login } = useAuth();
@@ -89,12 +90,10 @@ export default function Login() {
   }
 
   function continueWithGoogle() {
-    const params = new URLSearchParams({ role: "seeker" });
     const redirect = new URLSearchParams(window.location.search).get(
       "redirect",
     );
-    if (redirect) params.set("redirect", redirect);
-    window.location.href = `/api/auth/google?${params.toString()}`;
+    window.location.href = getGoogleAuthUrl("seeker", redirect);
   }
 
   return (
@@ -289,11 +288,9 @@ export default function Login() {
           <button
             type="button"
             onClick={continueWithGoogle}
-            className="flex w-full items-center justify-center gap-3 rounded-xl border border-slate-300 px-4 py-3 text-sm font-black text-slate-700"
+            className="flex w-full items-center justify-center gap-3 rounded-xl border border-slate-300 px-4 py-3 text-sm font-black text-slate-700 transition-colors hover:bg-slate-50"
           >
-            <span className="grid h-5 w-5 place-items-center rounded-full border text-xs text-[#4285F4]">
-              G
-            </span>
+            <GoogleIcon />
             Continue with Google
           </button>
           <p className="mt-6 text-center text-sm text-slate-500">
