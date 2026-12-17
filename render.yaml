@@ -19,6 +19,16 @@ services:
         sync: false
       - key: RESEND_API_KEY
         sync: false
+      - key: MAILGUN_API_KEY
+        sync: false
+      - key: MAILGUN_DOMAIN
+        sync: false
+      - key: MAILGUN_REGION
+        sync: false
+      - key: MAILGUN_EU
+        sync: false
+      - key: BREVO_API_KEY
+        sync: false
       - key: EMAIL_FROM
         sync: false
       - key: SMTP_USER
