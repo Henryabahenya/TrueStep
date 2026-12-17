@@ -27,6 +27,9 @@ const envSchema = z.object({
   CLIENT_URL: z.union([z.string().url(), z.literal("")]).optional(),
   SERVER_URL: z.union([z.string().url(), z.literal("")]).optional(),
   RESEND_API_KEY: z.union([z.string().min(1), z.literal("")]).optional(),
+  EMAIL_FROM: z.union([z.string().min(1), z.literal("")]).optional(),
+  SMTP_USER: z.union([z.string().min(1), z.literal("")]).optional(),
+  SMTP_PASS: z.union([z.string().min(1), z.literal("")]).optional(),
 });
 
 export const env = envSchema.parse(process.env);

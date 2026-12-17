@@ -3,8 +3,7 @@ import axios from "axios";
 export const TOKEN_KEY = "truestep_auth_token";
 
 export function getGoogleAuthUrl(role = "seeker", redirect?: string | null) {
-  const configuredBase =
-    (import.meta.env.VITE_API_URL ?? "").trim() || "/api";
+  const configuredBase = (import.meta.env.VITE_API_URL ?? "").trim() || "/api";
   const apiBase = configuredBase
     .replace(/\/+$/, "")
     .replace(/(?:\/api)+$/i, "");
