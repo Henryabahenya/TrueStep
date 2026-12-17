@@ -3,7 +3,11 @@ import {
   OPPORTUNITY_CATEGORIES,
   type OpportunityDocument,
 } from "../models/mongo/opportunity.js";
-import type { GroundedOpportunityDraft } from "./geminiClient.js";
+import {
+  structureOpportunitiesFromSearchResults,
+  type GroundedOpportunityDraft,
+  type TavilySearchResult,
+} from "./geminiClient.js";
 
 export type DiscoveryCitation = { title: string; uri: string };
 
@@ -32,6 +36,115 @@ export interface AiDiscoveryOptions {
   count: number;
 }
 
+export class OpportunityDiscoveryUpstreamError extends Error {
+  constructor(
+    readonly provider: "Tavily" | "Gemini",
+    readonly upstreamStatus: number | "not_sent" | "unavailable",
+    readonly errorBody: unknown,
+  ) {
+    super(`${provider} opportunity discovery request failed`);
+    this.name = "OpportunityDiscoveryUpstreamError";
+  }
+}
+
+export type TavilyFetch = (
+  url: string,
+  init: RequestInit,
+) => Promise<Pick<Response, "ok" | "status" | "text">>;
+
+export function buildTavilyQuery(options: AiDiscoveryOptions) {
+  return [
+    options.category && options.category !== "All"
+      ? `open ${options.category.toLowerCase()}`
+      : "open opportunities",
+    options.keywords,
+    options.location,
+    "2026 2027 official apply",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+export async function searchTavilyAndStructure(
+  options: AiDiscoveryOptions,
+  deps: {
+    tavilyApiKey?: string;
+    fetcher?: TavilyFetch;
+    geminiTransport?: Parameters<
+      typeof structureOpportunitiesFromSearchResults
+    >[2];
+    geminiApiKey?: string;
+  } = {},
+): Promise<GroundedOpportunitySearchResult> {
+  const apiKey = deps.tavilyApiKey ?? process.env.TAVILY_API_KEY;
+  if (!apiKey) {
+    throw new OpportunityDiscoveryUpstreamError(
+      "Tavily",
+      "not_sent",
+      "TAVILY_API_KEY is not configured",
+    );
+  }
+  const fetcher = deps.fetcher ?? fetch;
+  const response = await fetcher("https://api.tavily.com/search", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      api_key: apiKey,
+      query: buildTavilyQuery(options),
+      search_depth: "basic",
+      max_results: 5,
+    }),
+  });
+  const responseBody = await response.text();
+  if (!response.ok) {
+    throw new OpportunityDiscoveryUpstreamError(
+      "Tavily",
+      response.status,
+      responseBody,
+    );
+  }
+
+  let payload: { results?: unknown };
+  try {
+    payload = JSON.parse(responseBody) as { results?: unknown };
+  } catch {
+    throw new OpportunityDiscoveryUpstreamError(
+      "Tavily",
+      response.status,
+      responseBody,
+    );
+  }
+  const results = Array.isArray(payload.results)
+    ? payload.results
+        .map((result): TavilySearchResult | null => {
+          if (!result || typeof result !== "object") return null;
+          const item = result as Record<string, unknown>;
+          const title = String(item.title ?? "").trim();
+          const url = String(item.url ?? "").trim();
+          const content = String(item.content ?? "").trim();
+          return title && /^https?:\/\//i.test(url) && content
+            ? { title, url, content }
+            : null;
+        })
+        .filter((result): result is TavilySearchResult => result !== null)
+        .slice(0, 5)
+    : [];
+  if (!results.length) {
+    throw new OpportunityDiscoveryUpstreamError(
+      "Tavily",
+      response.status,
+      responseBody,
+    );
+  }
+
+  return structureOpportunitiesFromSearchResults(
+    results,
+    options.count,
+    deps.geminiTransport,
+    deps.geminiApiKey,
+  );
+}
+
 export function groundedSearchFailureResponse(error: unknown) {
   const response =
     error && typeof error === "object" && "response" in error
@@ -45,6 +158,8 @@ export function groundedSearchFailureResponse(error: unknown) {
     response && typeof response === "object" && "data" in response
       ? response.data
       : undefined;
+  const providerError =
+    error instanceof OpportunityDiscoveryUpstreamError ? error : null;
   const upstreamMessage =
     responseData && typeof responseData === "object" && "error" in responseData
       ? (() => {
@@ -62,15 +177,19 @@ export function groundedSearchFailureResponse(error: unknown) {
         : error && typeof error === "object" && "message" in error
           ? String(error.message)
           : "Unknown Gemini error";
-  console.error("Gemini opportunity discovery upstream error", {
-    status: upstreamStatus ?? "unavailable",
-    message: upstreamMessage,
+  const provider = providerError?.provider ?? "Gemini";
+  const status =
+    providerError?.upstreamStatus ?? upstreamStatus ?? "unavailable";
+  const errorBody = providerError?.errorBody ?? responseData ?? upstreamMessage;
+  console.error(`${provider} opportunity discovery upstream error`, {
+    status,
+    errorBody,
   });
   return {
     status: 502,
     body: {
       error: "Live web opportunity search is temporarily unavailable",
-      ...(upstreamStatus === 503
+      ...(status === 503
         ? {
             detail:
               "Gemini search is temporarily unavailable. Please try again shortly.",
@@ -186,7 +305,7 @@ export function createPendingAiOpportunity(
     organizationPgId: null,
     sourceType: "ai_discovered",
     source: "ai_discovery",
-    sourceCitations,
+    sourceCitations: candidate.sourceCitations ?? sourceCitations,
     zeroFeeConfirmed: false,
     status: "pending",
     verificationBadge: false,
@@ -256,7 +375,7 @@ export function prepareGroundedOpportunityDrafts(
   for (const candidate of candidates.slice(0, count)) {
     const draft = createPendingAiOpportunity(
       candidate,
-      sourceCitations,
+      candidate.sourceCitations ?? sourceCitations,
       defaultLocation,
       now,
     );

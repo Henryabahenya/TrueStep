@@ -5,8 +5,9 @@ import {
   groundedSearchFailureResponse,
   opportunityReviewTransition,
   runAiOpportunityDiscovery,
+  searchTavilyAndStructure,
 } from "../services/aiOpportunityDiscovery.js";
-import { searchGroundedOpportunities } from "../services/geminiClient.js";
+import type { TavilySearchResult } from "../services/geminiClient.js";
 
 const citations = [
   {
@@ -27,50 +28,158 @@ const groundedItem = {
   skills: ["SQL", "Research"],
 };
 
-async function testGeminiGroundingAndErrors() {
-  let requestPayload: any;
-  const groundedResponse = await searchGroundedOpportunities(
+async function testTavilyGeminiPipeline() {
+  const searchResults: TavilySearchResult[] = [
+    {
+      title: "Data Fellowship 2027 — Apply",
+      url: groundedItem.applicationUrl,
+      content:
+        "Example Foundation Data Fellowship 2027 is open. Apply online before September 30, 2027.",
+    },
+    {
+      title: "Example Foundation fellowship announcement",
+      url: citations[0]!.uri,
+      content: "Example Foundation announces its Data Fellowship for 2027.",
+    },
+  ];
+  let tavilyRequest: { url: string; init: RequestInit } | undefined;
+  let geminiRequest: { url: string; body: any; config: any } | undefined;
+  const result = await searchTavilyAndStructure(
     { category: "Fellowships", keywords: "data", location: "Kenya", count: 5 },
-    async (_url, body) => {
-      requestPayload = body;
-      return {
-        candidates: [
-          {
-            content: {
-              parts: [
-                {
-                  text: JSON.stringify([groundedItem]),
-                },
-              ],
+    {
+      tavilyApiKey: "tavily-test-key",
+      geminiApiKey: "gemini-test-key",
+      fetcher: async (url, init) => {
+        tavilyRequest = { url, init };
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ results: searchResults }),
+        };
+      },
+      geminiTransport: async (url, body, config) => {
+        geminiRequest = { url, body: body as any, config };
+        return {
+          candidates: [
+            {
+              content: { parts: [{ text: JSON.stringify([groundedItem]) }] },
             },
-            groundingMetadata: {
-              groundingChunks: [
-                { web: { title: citations[0]!.title, uri: citations[0]!.uri } },
-                {
-                  web: { title: "duplicate citation", uri: citations[0]!.uri },
-                },
-              ],
-            },
-          },
-        ],
-      };
+          ],
+        };
+      },
     },
   );
-  assert.deepEqual(groundedResponse.opportunities, [groundedItem]);
-  assert.equal(groundedResponse.sourceCitations.length, 1);
-  assert.equal(groundedResponse.sourceCitations[0]?.uri, citations[0]?.uri);
-  assert.ok(JSON.stringify(requestPayload).includes('"google_search":{}'));
-  console.log("PASS Gemini Google Search grounding and citation extraction");
+
+  assert.equal(tavilyRequest?.url, "https://api.tavily.com/search");
+  assert.equal(tavilyRequest?.init.method, "POST");
+  assert.deepEqual(tavilyRequest?.init.headers, {
+    "Content-Type": "application/json",
+  });
+  const tavilyBody = JSON.parse(String(tavilyRequest?.init.body));
+  assert.deepEqual(tavilyBody, {
+    api_key: "tavily-test-key",
+    query: "open fellowships data Kenya 2026 2027 official apply",
+    search_depth: "basic",
+    max_results: 5,
+  });
+  assert.match(
+    geminiRequest?.url ?? "",
+    /models\/gemini-3\.5-flash-lite:generateContent$/,
+  );
+  assert.equal(
+    geminiRequest?.config.headers["x-goog-api-key"],
+    "gemini-test-key",
+  );
+  assert.equal(
+    geminiRequest?.body.generationConfig.responseMimeType,
+    "application/json",
+  );
+  assert.equal("tools" in (geminiRequest?.body ?? {}), false);
+  const prompt = geminiRequest?.body.contents[0].parts[0].text ?? "";
+  const forwardedResults = JSON.parse(
+    prompt.slice(prompt.indexOf("Tavily results JSON:\n") + 21),
+  );
+  assert.deepEqual(forwardedResults, searchResults);
+  assert.deepEqual(Object.keys(forwardedResults[0] ?? {}).sort(), [
+    "content",
+    "title",
+    "url",
+  ]);
+  assert.equal(result.opportunities.length, 1);
+  assert.equal(result.opportunities[0]?.zeroFeeConfirmed, false);
+  assert.deepEqual(result.opportunities[0]?.sourceCitations, [
+    { title: searchResults[0]!.title, uri: searchResults[0]!.url },
+    { title: searchResults[1]!.title, uri: searchResults[1]!.url },
+  ]);
+  assert.equal(result.sourceCitations.length, 2);
+  console.log(
+    "PASS Tavily Basic Search and JSON-only Gemini structuring/citations",
+  );
+
+  let loggedError: unknown;
+  const originalConsoleError = console.error;
+  console.error = (...args: unknown[]) => {
+    loggedError = args;
+  };
+  try {
+    await assert.rejects(
+      searchTavilyAndStructure(
+        { location: "Kenya", count: 5 },
+        {
+          tavilyApiKey: "bad-key",
+          fetcher: async () => ({
+            ok: false,
+            status: 429,
+            text: async () => '{"error":"quota exceeded"}',
+          }),
+        },
+      ),
+      (error: unknown) => {
+        const mapped = groundedSearchFailureResponse(error);
+        assert.equal(mapped.status, 502);
+        return true;
+      },
+    );
+  } finally {
+    console.error = originalConsoleError;
+  }
+  assert.deepEqual(loggedError, [
+    "Tavily opportunity discovery upstream error",
+    { status: 429, errorBody: '{"error":"quota exceeded"}' },
+  ]);
+  console.log(
+    "PASS Tavily status/body are logged and mapped to structured 502",
+  );
 
   await assert.rejects(
-    searchGroundedOpportunities({ location: "Kenya", count: 5 }, async () => ({
-      candidates: [
-        {
-          content: { parts: [{ text: "not valid JSON" }] },
-          groundingMetadata: { groundingChunks: [{ web: citations[0] }] },
-        },
-      ],
-    })),
+    searchTavilyAndStructure(
+      { location: "Kenya", count: 5 },
+      { tavilyApiKey: "" },
+    ),
+    (error: unknown) => {
+      const mapped = groundedSearchFailureResponse(error);
+      assert.equal(mapped.status, 502);
+      return true;
+    },
+  );
+  console.log("PASS missing Tavily API key maps to structured 502");
+
+  await assert.rejects(
+    searchTavilyAndStructure(
+      { location: "Kenya", count: 5 },
+      {
+        tavilyApiKey: "tavily-test-key",
+        geminiApiKey: "gemini-test-key",
+        fetcher: async () => ({
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ results: searchResults }),
+        }),
+        geminiTransport: async () => ({
+          candidates: [{ content: { parts: [{ text: "not valid JSON" }] } }],
+        }),
+      },
+    ),
     /malformed opportunity data/,
   );
   console.log("PASS malformed Gemini JSON rejected");
@@ -78,17 +187,6 @@ async function testGeminiGroundingAndErrors() {
   const upstreamError = Object.assign(new Error("upstream unavailable"), {
     response: { status: 503, data: { error: "temporary" } },
   });
-  await assert.rejects(
-    searchGroundedOpportunities({ location: "Kenya", count: 5 }, async () => {
-      throw upstreamError;
-    }),
-    (error: unknown) =>
-      error === upstreamError &&
-      (error as { response?: { status?: number } }).response?.status === 503,
-  );
-  console.log(
-    "PASS Gemini upstream 503 propagated for structured 502 handling",
-  );
   const mapped503 = groundedSearchFailureResponse(upstreamError);
   assert.equal(mapped503.status, 502);
   assert.match(mapped503.body.detail ?? "", /temporarily unavailable/);
@@ -96,22 +194,7 @@ async function testGeminiGroundingAndErrors() {
     groundedSearchFailureResponse(new Error("malformed response")).status,
     502,
   );
-  console.log(
-    "PASS malformed/upstream discovery failures map to structured 502",
-  );
-
-  await assert.rejects(
-    searchGroundedOpportunities({ location: "Kenya", count: 5 }, async () => ({
-      candidates: [
-        {
-          content: { parts: [{ text: JSON.stringify([groundedItem]) }] },
-          groundingMetadata: { groundingChunks: [] },
-        },
-      ],
-    })),
-    /grounding citations/,
-  );
-  console.log("PASS ungrounded Gemini responses rejected");
+  console.log("PASS Gemini/malformed upstream failures map to structured 502");
 }
 
 async function testPendingDedupAuditAndModeration() {
@@ -242,5 +325,5 @@ async function testPendingDedupAuditAndModeration() {
   );
 }
 
-await testGeminiGroundingAndErrors();
+await testTavilyGeminiPipeline();
 await testPendingDedupAuditAndModeration();

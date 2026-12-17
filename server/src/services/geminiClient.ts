@@ -26,6 +26,8 @@ export interface GroundedOpportunityDraft {
   applicationUrl: string;
   description: string;
   skills: string[];
+  zeroFeeConfirmed?: false;
+  sourceCitations?: { title: string; uri: string }[];
 }
 
 export interface GroundedOpportunitySearch {
@@ -39,29 +41,28 @@ export type GeminiSearchTransport = (
   config: { headers: Record<string, string>; timeout: number },
 ) => Promise<unknown>;
 
-export async function searchGroundedOpportunities(
-  options: {
-    category?: string;
-    keywords?: string;
-    location: string;
-    count: number;
-  },
+export type TavilySearchResult = {
+  title: string;
+  url: string;
+  content: string;
+};
+
+export async function structureOpportunitiesFromSearchResults(
+  results: TavilySearchResult[],
+  count: number,
   transport: GeminiSearchTransport = async (url, body, config) => {
     const response = await axios.post(url, body, config);
     return response.data;
   },
+  apiKey = env.GEMINI_API_KEY,
 ): Promise<GroundedOpportunitySearch> {
-  if (!env.GEMINI_API_KEY) throw new Error("GEMINI_API_KEY is not configured");
+  if (!apiKey) throw new Error("GEMINI_API_KEY is not configured");
   const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
-  const query = [
-    options.category && options.category !== "All"
-      ? `Category: ${options.category}`
-      : "Any opportunity category",
-    options.keywords ? `Keywords: ${options.keywords}` : "",
-    `Location: ${options.location}`,
-  ]
-    .filter(Boolean)
-    .join("\n");
+  const cleanResults = results.map(({ title, url, content }) => ({
+    title,
+    url,
+    content,
+  }));
   const responseData: any = await transport(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
     {
@@ -70,25 +71,27 @@ export async function searchGroundedOpportunities(
           role: "user",
           parts: [
             {
-              text: `Use Google Search to find up to ${options.count} real, currently active jobs, internships, scholarships, fellowships, or grants. Prefer official organization or application pages and include only opportunities with a verifiable official application URL. Exclude expired, speculative, or fee-based listings where the fee is known. Search constraints:\n${query}\n\nReturn only a JSON array, with each item containing title, organization, category, location, workMode, compensation, deadline (ISO date or null), applicationUrl, description, and skills (string array). Do not include citations in the JSON; they will be collected from grounding metadata. If you cannot verify a field, use an empty string (or [] for skills).`,
+              text: `Extract up to ${count} real, currently active opportunities strictly and only from the Tavily results below. Do not use prior knowledge or invent details. Include an opportunity only if an official application link is present in those results; applicationUrl must exactly match a provided result URL. Return only a JSON array matching this schema: title, organization, category, location, workMode, compensation, deadline (ISO date or null), applicationUrl, description, skills (string array), zeroFeeConfirmed (always false). Use empty strings, [] or null for unknowns. Tavily results JSON:\n${JSON.stringify(cleanResults)}`,
             },
           ],
         },
       ],
-      tools: [{ google_search: {} }],
-      generationConfig: { temperature: 0.2, maxOutputTokens: 6000 },
+      generationConfig: {
+        temperature: 0.1,
+        maxOutputTokens: 6000,
+        responseMimeType: "application/json",
+      },
     },
     {
       headers: {
-        "x-goog-api-key": env.GEMINI_API_KEY,
+        "x-goog-api-key": apiKey,
         "content-type": "application/json",
       },
       timeout: 90000,
     },
   );
 
-  const candidate = responseData?.candidates?.[0];
-  const text = candidate?.content?.parts
+  const text = responseData?.candidates?.[0]?.content?.parts
     ?.map((part: any) => part.text ?? "")
     .join("\n")
     .trim();
@@ -104,27 +107,61 @@ export async function searchGroundedOpportunities(
   const parsed = JSON.parse(jsonText.slice(start, end + 1));
   if (!Array.isArray(parsed))
     throw new Error("Gemini returned malformed opportunity data");
-  const sourceCitations = (candidate?.groundingMetadata?.groundingChunks ?? [])
-    .map((chunk: any) => ({
-      title: String(chunk?.web?.title ?? chunk?.title ?? "Web source").trim(),
-      uri: String(chunk?.web?.uri ?? chunk?.uri ?? "").trim(),
-    }))
-    .filter((citation: { title: string; uri: string }) =>
-      /^https?:\/\//i.test(citation.uri),
-    );
-  if (!sourceCitations.length)
-    throw new Error(
-      "Gemini response did not include Google Search grounding citations",
-    );
+  const validResults = cleanResults.filter((item) =>
+    /^https?:\/\//i.test(item.url),
+  );
+  const opportunities = (parsed as GroundedOpportunityDraft[])
+    .slice(0, count)
+    .map((item) => {
+      const requestedUrl = normalizeUrl(item.applicationUrl);
+      const applicationResult = validResults.find(
+        (result) => normalizeUrl(result.url) === requestedUrl,
+      );
+      if (!applicationResult) return null;
+      const terms = `${item.title} ${item.organization}`
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter((term) => term.length > 2);
+      const relatedResults = validResults.filter((result) => {
+        const text = `${result.title} ${result.content}`.toLowerCase();
+        return terms.length > 0 && terms.every((term) => text.includes(term));
+      });
+      const matches = [
+        applicationResult,
+        ...relatedResults.filter(
+          (result) => result.url !== applicationResult.url,
+        ),
+      ];
+      return {
+        ...item,
+        zeroFeeConfirmed: false as const,
+        sourceCitations: matches.map(({ title, url }) => ({ title, uri: url })),
+      };
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null);
   const citationsByUri = new Map<string, { title: string; uri: string }>();
-  for (const citation of sourceCitations as { title: string; uri: string }[]) {
-    if (!citationsByUri.has(citation.uri))
-      citationsByUri.set(citation.uri, citation);
+  for (const item of opportunities) {
+    for (const citation of item.sourceCitations ?? []) {
+      if (!citationsByUri.has(citation.uri))
+        citationsByUri.set(citation.uri, citation);
+    }
   }
   return {
-    opportunities: parsed as GroundedOpportunityDraft[],
+    opportunities,
     sourceCitations: [...citationsByUri.values()],
   };
+}
+
+function normalizeUrl(value: unknown) {
+  try {
+    const url = new URL(String(value ?? ""));
+    url.hash = "";
+    return url.toString().replace(/\/$/, "").toLowerCase();
+  } catch {
+    return String(value ?? "")
+      .trim()
+      .toLowerCase();
+  }
 }
 
 export async function extractOpportunities(
