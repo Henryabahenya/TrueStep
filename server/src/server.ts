@@ -1,5 +1,6 @@
 import cors from "cors";
 import express from "express";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { env } from "./config/env.js";
@@ -37,10 +38,17 @@ app.use("/api", apiRouter);
 if (env.NODE_ENV === "production") {
   const serverDirectory = path.dirname(fileURLToPath(import.meta.url));
   const clientDist = path.resolve(serverDirectory, "../../client/dist");
-  app.use(express.static(clientDist));
-  app.get("*splat", (_req, res) => {
-    res.sendFile(path.join(clientDist, "index.html"));
-  });
+  const clientIndexPath = path.join(clientDist, "index.html");
+  if (fs.existsSync(clientIndexPath)) {
+    app.use(express.static(clientDist));
+    app.get("*splat", (_req, res) => {
+      res.sendFile(clientIndexPath);
+    });
+  } else {
+    app.get("*splat", (_req, res) =>
+      res.status(404).json({ message: "Route not found" }),
+    );
+  }
 }
 
 async function startServer() {

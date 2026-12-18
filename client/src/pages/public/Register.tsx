@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import GoogleIcon from "../../components/auth/GoogleIcon";
-import { api, getGoogleAuthUrl, setStoredToken } from "../../services/api";
+import { api, getGoogleAuthUrl } from "../../services/api";
 
 function registrationErrorMessage(error: unknown, fallback: string) {
   if (typeof error !== "object" || error === null || !("response" in error))
@@ -30,6 +30,7 @@ export default function Register() {
   const [success, setSuccess] = useState("");
   const [verificationCode, setVerificationCode] = useState("");
   const [accountCreated, setAccountCreated] = useState(false);
+  const [verificationRequired, setVerificationRequired] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [resending, setResending] = useState(false);
@@ -73,17 +74,14 @@ export default function Register() {
           : {}),
       });
       setAccountCreated(true);
-      if (typeof data.token === "string") {
-        setStoredToken(data.token);
-        const destination =
-          data.user?.role === "admin"
-            ? "/admin"
-            : data.user?.role === "organization"
-              ? "/organization"
-              : "/dashboard";
-        window.location.href = destination;
+      if (data.success === true || data.verification_required === false) {
+        setSuccess(
+          data.message ??
+            "Account created successfully. Please log in to continue.",
+        );
         return;
       }
+      setVerificationRequired(true);
       setSuccess(
         data.message ??
           "Account created. A 6-digit verification code was sent to your email.",
@@ -391,7 +389,15 @@ export default function Register() {
               {success}
             </div>
           )}
-          {accountCreated && !emailVerified && (
+          {accountCreated && !verificationRequired && !emailVerified && (
+            <a
+              href="/login"
+              className="mt-4 block rounded-xl bg-emerald-700 px-4 py-3 text-center text-sm font-black text-white"
+            >
+              Continue to Sign In
+            </a>
+          )}
+          {accountCreated && verificationRequired && !emailVerified && (
             <form
               onSubmit={verifyCode}
               className="mt-4 space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4"

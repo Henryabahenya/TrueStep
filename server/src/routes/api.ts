@@ -567,25 +567,9 @@ async function registerAccount(
     );
     await client.query("COMMIT");
     if (skipEmailVerification) {
-      const registeredUser = user.rows[0]!;
-      const normalizedRole = normalizeAuthRole(registeredUser.role);
-      if (!normalizedRole)
-        return res.status(500).json({ error: "Invalid account role" });
-      const token = createJwt({
-        id: registeredUser.id,
-        role: normalizedRole,
-        email: registeredUser.email,
-      });
       return res.status(201).json({
-        token,
-        user: {
-          id: registeredUser.id,
-          email: registeredUser.email,
-          role: normalizedRole,
-          status: registeredUser.status,
-          organization_id: registeredUser.organization_id,
-          email_verified_at: registeredUser.email_verified_at,
-        },
+        success: true,
+        user: user.rows[0],
         organization:
           assignedRole === "organization"
             ? {
@@ -595,7 +579,8 @@ async function registerAccount(
               }
             : undefined,
         verification_email_sent: false,
-        message: "Account created and email verification was skipped.",
+        verification_required: false,
+        message: "Account created successfully. Please log in to continue.",
       });
     }
     const delivery = await sendVerificationEmail(email, code!);
