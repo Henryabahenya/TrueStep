@@ -1,11 +1,9 @@
-Update `emailService.ts` to send verification and contact emails via Resend's HTTPS REST API (`https://api.resend.com/emails`) when `RESEND_API_KEY` is set, logging errors clearly and avoiding SMTP ports on Render.
+Inspect `server/src/config/env.ts` (or wherever env vars are loaded), `server/src/index.ts`, and `server/src/services/emailService.ts` to verify why Resend API emails are failing on Render.
 
-Requirements:
-1. When `RESEND_API_KEY` is configured, send an HTTP POST via `fetch` to `https://api.resend.com/emails` with:
-   - `Authorization: Bearer ${RESEND_API_KEY}`
-   - `Content-Type: application/json`
-   - `User-Agent: truestep-api/1.0`
-2. Pass `{ from, to: [to], subject, html }` in the JSON body, using `EMAIL_FROM` if set, otherwise `onboarding@resend.dev`.
-3. Check `response.ok` and any returned error payload; log non-2xx status codes, error bodies, or caught exceptions with `console.error`.
-4. Ensure `RESEND_API_KEY` and `EMAIL_FROM` are declared in `env.ts`, `render.yaml`, and `.env.example` (no real secrets).
-5. Run `npm run build --prefix server` and summarize all changed files.
+Tasks:
+1. Check whether `dotenvx` or `dotenv` is overriding or failing to read OS-level `process.env.RESEND_API_KEY` and `process.env.EMAIL_FROM`. Ensure both variables fall back directly to `process.env` even when no `.env` file exists on Render.
+2. Add safe, non-secret diagnostic logging in `emailService.ts`:
+   - Log `{ hasResendKey: Boolean(env.RESEND_API_KEY), emailFrom: env.EMAIL_FROM, recipient: to }` before attempting to send (NEVER log the actual API key value).
+   - Log the exact HTTP status code and full response body from `https://api.resend.com/emails` on any non-2xx response or caught error.
+3. Verify the request uses HTTPS (`fetch('https://api.resend.com/emails', ...)`) with `Authorization: Bearer ...`, `Content-Type: application/json`, and `from`, `to`, `subject`, `html` fields, and does not fall back to blocked SMTP ports on Render.
+4. Run `npm run build --prefix server` and summarize what you found and changed.

@@ -27,8 +27,15 @@ function senderEmail() {
 async function deliverEmail(message: EmailMessage) {
   const resendApiKey = env.RESEND_API_KEY?.trim();
   if (resendApiKey) {
+    console.info("Attempting Resend email delivery", {
+      hasResendKey: Boolean(env.RESEND_API_KEY),
+      emailFrom: env.EMAIL_FROM,
+      recipient: message.to,
+    });
+    let response: Response | undefined;
+    let responseBody = "";
     try {
-      const response = await fetch("https://api.resend.com/emails", {
+      response = await fetch("https://api.resend.com/emails", {
         method: "POST",
         headers: {
           Authorization: `Bearer ${resendApiKey}`,
@@ -45,7 +52,7 @@ async function deliverEmail(message: EmailMessage) {
         }),
       });
       if (!response.ok) {
-        const responseBody = await response.text().catch(() => "");
+        responseBody = await response.text();
         const reason = `Resend returned ${response.status}${responseBody ? `: ${responseBody}` : ""}`;
         console.error("Email delivery failed via Resend", {
           to: message.to,
@@ -59,6 +66,8 @@ async function deliverEmail(message: EmailMessage) {
       const reason = error instanceof Error ? error.message : String(error);
       console.error("Email delivery request failed via Resend", {
         to: message.to,
+        status: response?.status ?? null,
+        responseBody,
         reason,
       });
       return { sent: false as const, reason };
@@ -158,7 +167,7 @@ async function deliverEmail(message: EmailMessage) {
     }
   }
 
-  if (smtpUser && smtpPass) {
+  if (env.NODE_ENV !== "production" && smtpUser && smtpPass) {
     try {
       const transporter = nodemailer.createTransport({
         service: "gmail",
