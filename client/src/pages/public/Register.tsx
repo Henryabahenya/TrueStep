@@ -1,6 +1,16 @@
 import { useState, type FormEvent } from "react";
 import GoogleIcon from "../../components/auth/GoogleIcon";
-import { api, getGoogleAuthUrl } from "../../services/api";
+import { api, getGoogleAuthUrl, setStoredToken } from "../../services/api";
+
+function registrationErrorMessage(error: unknown, fallback: string) {
+  if (typeof error !== "object" || error === null || !("response" in error))
+    return fallback;
+  const response = (error as { response?: { data?: { error?: unknown } } })
+    .response;
+  return typeof response?.data?.error === "string"
+    ? response.data.error
+    : fallback;
+}
 
 export default function Register() {
   const [role, setRole] = useState<"seeker" | "organization">("seeker");
@@ -63,12 +73,23 @@ export default function Register() {
           : {}),
       });
       setAccountCreated(true);
+      if (typeof data.token === "string") {
+        setStoredToken(data.token);
+        const destination =
+          data.user?.role === "admin"
+            ? "/admin"
+            : data.user?.role === "organization"
+              ? "/organization"
+              : "/dashboard";
+        window.location.href = destination;
+        return;
+      }
       setSuccess(
         data.message ??
           "Account created. A 6-digit verification code was sent to your email.",
       );
-    } catch (err: any) {
-      setMessage(err?.response?.data?.error ?? "Registration failed");
+    } catch (error: unknown) {
+      setMessage(registrationErrorMessage(error, "Registration failed"));
     } finally {
       setSubmitting(false);
     }
@@ -84,8 +105,10 @@ export default function Register() {
       setSuccess(
         "Email verified successfully. Your account is ready to sign in.",
       );
-    } catch (err: any) {
-      setMessage(err?.response?.data?.error ?? "Could not verify this code.");
+    } catch (error: unknown) {
+      setMessage(
+        registrationErrorMessage(error, "Could not verify this code."),
+      );
     } finally {
       setVerifying(false);
     }
@@ -100,8 +123,8 @@ export default function Register() {
       setSuccess(
         data.message ?? "A fresh verification code has been requested.",
       );
-    } catch (err: any) {
-      setMessage(err?.response?.data?.error ?? "Could not resend the code.");
+    } catch (error: unknown) {
+      setMessage(registrationErrorMessage(error, "Could not resend the code."));
     } finally {
       setResending(false);
     }

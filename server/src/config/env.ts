@@ -29,6 +29,11 @@ const envSchema = z.object({
   GOOGLE_CLIENT_SECRET: z.union([z.string().min(1), z.literal("")]).optional(),
   CLIENT_URL: z.union([z.string().url(), z.literal("")]).optional(),
   SERVER_URL: z.union([z.string().url(), z.literal("")]).optional(),
+  SKIP_EMAIL_VERIFICATION: z.preprocess(
+    (value) =>
+      typeof value === "string" ? value.trim().toLowerCase() === "true" : value,
+    z.boolean().default(false),
+  ),
   RESEND_API_KEY: z.union([z.string().min(1), z.literal("")]).optional(),
   BREVO_API_KEY: z.union([z.string().min(1), z.literal("")]).optional(),
   MAILGUN_API_KEY: z.union([z.string().min(1), z.literal("")]).optional(),

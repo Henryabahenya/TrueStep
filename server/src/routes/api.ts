@@ -539,10 +539,15 @@ async function registerAccount(
       );
       organizationId = organization.rows[0]!.id;
     }
-    const code = String(crypto.randomInt(100000, 1000000));
+    const skipEmailVerification = env.SKIP_EMAIL_VERIFICATION;
+    const code = skipEmailVerification
+      ? null
+      : String(crypto.randomInt(100000, 1000000));
     const user = await client.query<UserRow>(
-      `INSERT INTO users (email,password_hash,role,status,organization_id,name,email_verification_code_hash,email_verification_expires_at,email_verification_sent_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,now()+interval '15 minutes',now())
+      `INSERT INTO users (email,password_hash,role,status,organization_id,name,email_verified_at,email_verification_code_hash,email_verification_expires_at,email_verification_sent_at)
+       VALUES ($1,$2,$3,$4,$5,$6,CASE WHEN $7 THEN now() ELSE NULL END,$8,
+         CASE WHEN $7 THEN NULL ELSE now()+interval '15 minutes' END,
+         CASE WHEN $7 THEN NULL ELSE now() END)
        RETURNING id,email,role,status,email_verified_at,organization_id`,
       [
         email,
@@ -556,11 +561,44 @@ async function registerAccount(
         organizationId,
         req.body.name ??
           (assignedRole === "organization" ? organizationName : null),
-        hashEmailCode(email, code),
+        skipEmailVerification,
+        code ? hashEmailCode(email, code) : null,
       ],
     );
     await client.query("COMMIT");
-    const delivery = await sendVerificationEmail(email, code);
+    if (skipEmailVerification) {
+      const registeredUser = user.rows[0]!;
+      const normalizedRole = normalizeAuthRole(registeredUser.role);
+      if (!normalizedRole)
+        return res.status(500).json({ error: "Invalid account role" });
+      const token = createJwt({
+        id: registeredUser.id,
+        role: normalizedRole,
+        email: registeredUser.email,
+      });
+      return res.status(201).json({
+        token,
+        user: {
+          id: registeredUser.id,
+          email: registeredUser.email,
+          role: normalizedRole,
+          status: registeredUser.status,
+          organization_id: registeredUser.organization_id,
+          email_verified_at: registeredUser.email_verified_at,
+        },
+        organization:
+          assignedRole === "organization"
+            ? {
+                id: organizationId,
+                name: organizationName,
+                verification_status: "pending",
+              }
+            : undefined,
+        verification_email_sent: false,
+        message: "Account created and email verification was skipped.",
+      });
+    }
+    const delivery = await sendVerificationEmail(email, code!);
     return res.status(201).json({
       user: user.rows[0],
       organization:

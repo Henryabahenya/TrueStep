@@ -19,6 +19,8 @@ services:
         sync: false
       - key: RESEND_API_KEY
         sync: false
+      - key: SKIP_EMAIL_VERIFICATION
+        value: "false"
       - key: MAILGUN_API_KEY
         sync: false
       - key: MAILGUN_DOMAIN
